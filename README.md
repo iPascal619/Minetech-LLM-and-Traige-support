@@ -1,6 +1,6 @@
 # MineTech
 
-MineTech is a mining operations intelligence platform built for the Senior Full-Stack Developer technical assessment. The current implementation includes two local AI workflows, PostgreSQL persistence, a Next.js App Router frontend, structured API logging, and a small benchmark harness for repeatable validation.
+MineTech is a mining operations intelligence platform built for mining operations. The current implementation includes two local AI workflows, PostgreSQL persistence, a Next.js App Router frontend, structured API logging, and a small benchmark harness for repeatable validation.
 
 It currently provides:
 
@@ -114,8 +114,8 @@ migrations/
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/iPascal619/Minetech-Senior-Full-Stack-Developer-Technical-Assessment.git
-cd Minetech-Senior-Full-Stack-Developer-Technical-Assessment
+git clone https://github.com/iPascal619/Minetech-LLM-and-Traige-support.git
+cd Minetech-LLM-and-Traige-support
 ```
 
 ### 2. Install dependencies
