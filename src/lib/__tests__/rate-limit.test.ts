@@ -1,5 +1,10 @@
 import { query } from "@/lib/db";
 
+// A complete pg QueryResult, so the mocked value has the same shape the real query returns.
+function queryResult(rows: Record<string, unknown>[]): Awaited<ReturnType<typeof query>> {
+  return { rows, rowCount: rows.length, command: "", oid: 0, fields: [] };
+}
+
 describe("applyRateLimit", () => {
   beforeEach(() => {
     jest.resetModules();
@@ -11,9 +16,9 @@ describe("applyRateLimit", () => {
     const { applyRateLimit, rateLimitResponse } = await import("@/lib/rate-limit");
 
     querySpy
-      .mockResolvedValueOnce({ rows: [], rowCount: 0 } as Awaited<ReturnType<typeof query>>)
-      .mockResolvedValueOnce({ rows: [{ request_count: 1 }], rowCount: 1 } as Awaited<ReturnType<typeof query>>)
-      .mockResolvedValueOnce({ rows: [{ request_count: 2 }], rowCount: 1 } as Awaited<ReturnType<typeof query>>);
+      .mockResolvedValueOnce(queryResult([]))
+      .mockResolvedValueOnce(queryResult([{ request_count: 1 }]))
+      .mockResolvedValueOnce(queryResult([{ request_count: 2 }]));
 
     const request = new Request("http://localhost/api/chat", {
       method: "POST",

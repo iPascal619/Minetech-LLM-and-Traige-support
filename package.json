@@ -9,7 +9,8 @@
     "start": "next start",
     "lint": "eslint",
     "test": "jest",
-    "benchmark:ai": "node scripts/run-ai-benchmarks.mjs"
+    "benchmark:ai": "node scripts/run-ai-benchmarks.mjs",
+    "loadtest:ai": "node scripts/run-load-test.mjs"
   },
   "jest": {
     "preset": "ts-jest",
