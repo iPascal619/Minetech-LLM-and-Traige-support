@@ -104,13 +104,10 @@ function loadDatabaseUrlFromDisk() {
 }
 
 function getConnectionString() {
-  const connectionString =
-    process.env.DATABASE_URL ??
-    loadDatabaseUrlFromDisk() ??
-    "postgresql://postgres:pascal123@localhost:5432/minetech";
+  const connectionString = process.env.DATABASE_URL ?? loadDatabaseUrlFromDisk();
 
   if (!connectionString) {
-    throw new Error("DATABASE_URL is not configured.");
+    throw new Error("DATABASE_URL is not configured. Copy .env.example to .env.local and set your database credentials.");
   }
 
   if (!process.env.DATABASE_URL) {
