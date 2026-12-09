@@ -1332,7 +1332,7 @@ export default function TriageDashboard() {
                               ? "border-sky-200 bg-sky-50"
                               : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
                           }`}
-                          aria-selected={isSelected}
+                          aria-current={isSelected ? "true" : undefined}
                         >
                           <div className="flex flex-col gap-3">
                             <div className="flex items-start justify-between gap-3">

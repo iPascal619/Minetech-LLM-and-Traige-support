@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type DragEvent, type FormEvent, type ReactNode } from "react";
 
 import { readChatStream } from "@/lib/chat-stream";
 
@@ -76,6 +76,80 @@ type SavedChatConversation = {
 
 const SAVED_CHATS_STORAGE_KEY = "rag.saved-chats.v1";
 const MAX_SAVED_CHATS = 10;
+
+// Saved chats live in localStorage, which React treats as an external store (useSyncExternalStore).
+// The server render always sees no saved chats; the browser then reads the real list without a hydration mismatch.
+const EMPTY_SAVED_CHATS: SavedChatConversation[] = [];
+const savedChatsListeners = new Set<() => void>();
+let savedChatsCache: { raw: string | null; chats: SavedChatConversation[] } = { raw: null, chats: EMPTY_SAVED_CHATS };
+
+function readSavedChatsRaw() {
+  try {
+    return window.localStorage.getItem(SAVED_CHATS_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function getSavedChatsSnapshot() {
+  const raw = readSavedChatsRaw();
+
+  // React compares snapshots by reference, so only parse (and return a new array) when the stored text changed.
+  if (raw === savedChatsCache.raw) {
+    return savedChatsCache.chats;
+  }
+
+  let chats = EMPTY_SAVED_CHATS;
+
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+
+      if (Array.isArray(parsed)) {
+        chats = parsed as SavedChatConversation[];
+      }
+    } catch {
+      // Corrupt storage: treat as no saved chats.
+    }
+  }
+
+  savedChatsCache = { raw, chats };
+
+  return chats;
+}
+
+function getSavedChatsServerSnapshot() {
+  return EMPTY_SAVED_CHATS;
+}
+
+function subscribeToSavedChats(listener: () => void) {
+  savedChatsListeners.add(listener);
+
+  // Fires when another tab changes the saved chats.
+  const handleStorage = (event: StorageEvent) => {
+    if (event.key === SAVED_CHATS_STORAGE_KEY) {
+      listener();
+    }
+  };
+
+  window.addEventListener("storage", handleStorage);
+
+  return () => {
+    savedChatsListeners.delete(listener);
+    window.removeEventListener("storage", handleStorage);
+  };
+}
+
+function persistSavedChats(nextChats: SavedChatConversation[]) {
+  try {
+    window.localStorage.setItem(SAVED_CHATS_STORAGE_KEY, JSON.stringify(nextChats));
+  } catch {
+    // Storage is full or blocked: keep the list in memory so chat remains usable.
+    savedChatsCache = { raw: readSavedChatsRaw(), chats: nextChats };
+  }
+
+  savedChatsListeners.forEach((listener) => listener());
+}
 
 function formatDate(value: string) {
   return new Intl.DateTimeFormat("en", {
@@ -266,7 +340,7 @@ export default function RagPage() {
   const [asking, setAsking] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const [chatStatusMessage, setChatStatusMessage] = useState<string | null>(null);
-  const [savedChats, setSavedChats] = useState<SavedChatConversation[]>([]);
+  const savedChats = useSyncExternalStore(subscribeToSavedChats, getSavedChatsSnapshot, getSavedChatsServerSnapshot);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [selectedSource, setSelectedSource] = useState<DocumentDetail | null>(null);
   const [sourceLoading, setSourceLoading] = useState(false);
@@ -279,28 +353,6 @@ export default function RagPage() {
 
   useEffect(() => {
     void loadDocuments();
-  }, []);
-
-  useEffect(() => {
-    if (typeof window === "undefined") {
-      return;
-    }
-
-    try {
-      const rawSavedChats = window.localStorage.getItem(SAVED_CHATS_STORAGE_KEY);
-
-      if (!rawSavedChats) {
-        return;
-      }
-
-      const parsed = JSON.parse(rawSavedChats) as SavedChatConversation[];
-
-      if (Array.isArray(parsed)) {
-        setSavedChats(parsed);
-      }
-    } catch {
-      setSavedChats([]);
-    }
   }, []);
 
   useEffect(() => {
@@ -358,7 +410,8 @@ export default function RagPage() {
   }, [savedChatsMenuOpen]);
 
   useEffect(() => {
-    if (asking || messages.length === 0 || messages.some((message) => message.isTyping)) {
+    // activeChatId is assigned when the first question of a chat is sent (handleQuestionSubmit).
+    if (!activeChatId || asking || messages.length === 0 || messages.some((message) => message.isTyping)) {
       return;
     }
 
@@ -386,20 +439,15 @@ export default function RagPage() {
     const firstUserMessage = storedMessages.find((message) => message.role === "user")?.text;
     const titleSource = firstUserMessage ?? storedMessages[0]?.text ?? "Chat";
     const title = titleSource.length > 42 ? `${titleSource.slice(0, 39).trimEnd()}...` : titleSource;
-    const conversationId = activeChatId ?? makeId();
     const savedConversation: SavedChatConversation = {
-      id: conversationId,
+      id: activeChatId,
       title,
       savedAt: new Date().toISOString(),
       messages: storedMessages,
     };
 
     lastAutoSavedSnapshotRef.current = snapshot;
-    persistSavedChats([savedConversation, ...savedChats.filter((item) => item.id !== conversationId)].slice(0, MAX_SAVED_CHATS));
-
-    if (!activeChatId) {
-      setActiveChatId(conversationId);
-    }
+    persistSavedChats([savedConversation, ...savedChats.filter((item) => item.id !== activeChatId)].slice(0, MAX_SAVED_CHATS));
   }, [activeChatId, asking, messages, savedChats]);
 
   const latestDocument = documents[0] ?? null;
@@ -474,20 +522,6 @@ export default function RagPage() {
     setSelectedFile(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
-    }
-  }
-
-  function persistSavedChats(nextChats: SavedChatConversation[]) {
-    setSavedChats(nextChats);
-
-    if (typeof window === "undefined") {
-      return;
-    }
-
-    try {
-      window.localStorage.setItem(SAVED_CHATS_STORAGE_KEY, JSON.stringify(nextChats));
-    } catch {
-      // Ignore storage failures so chat remains usable.
     }
   }
 
@@ -652,6 +686,11 @@ export default function RagPage() {
     if (!question.trim()) {
       setChatError("Ask a mining operations question before sending it to the knowledge base.");
       return;
+    }
+
+    // The first question of a new chat gives it the id that autosave stores it under.
+    if (!activeChatId) {
+      setActiveChatId(makeId());
     }
 
     const pendingAssistantId = makeId();
@@ -975,7 +1014,7 @@ export default function RagPage() {
                 {messages.length === 0 ? (
                   <div className="grid h-full min-h-[240px] place-items-center px-4 text-center sm:px-6">
                     <p className="max-w-[320px] text-[13px] font-normal leading-[1.6] text-slate-500">
-                      Ready when you are. Try asking: "What are the safety protocols for shaft B2?" or "Summarise the latest inspection report."
+                      Ready when you are. Try asking: &ldquo;What are the safety protocols for shaft B2?&rdquo; or &ldquo;Summarise the latest inspection report.&rdquo;
                     </p>
                   </div>
                 ) : (
