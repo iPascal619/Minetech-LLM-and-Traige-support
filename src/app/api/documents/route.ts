@@ -72,6 +72,11 @@ function detectTextEncoding(bytes: Uint8Array) {
   return null;
 }
 
+function isPdf(bytes: Uint8Array) {
+  // Every PDF starts with the "%PDF-" signature.
+  return bytes.length >= 5 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d;
+}
+
 function decodeUploadedText(buffer: ArrayBuffer) {
   const bytes = new Uint8Array(buffer);
   const preferredEncoding = detectTextEncoding(bytes);
@@ -102,9 +107,16 @@ async function readPayload(request: Request) {
     const filename = typeof filenameEntry === "string" ? filenameEntry : "site-document.txt";
 
     if (fileEntry instanceof File) {
+      const buffer = await fileEntry.arrayBuffer();
+
+      // PDFs are binary; decoding them as text would store unreadable bytes in the knowledge base.
+      if (isPdf(new Uint8Array(buffer))) {
+        return { filename: fileEntry.name, content: "", unsupported: true };
+      }
+
       return {
         filename: filename || fileEntry.name || "site-document.txt",
-        content: decodeUploadedText(await fileEntry.arrayBuffer()),
+        content: decodeUploadedText(buffer),
       };
     }
 
@@ -168,6 +180,13 @@ export async function POST(request: Request) {
   }
 
   const payload = await readPayload(request);
+
+  if ("unsupported" in payload && payload.unsupported) {
+    return Response.json(
+      { success: false, error: "PDF files are not supported yet. Upload a .txt file or paste the document text." },
+      { status: 415 },
+    );
+  }
 
   const filename = sanitizeFilename(
     typeof payload.filename === "string" ? payload.filename : "site-document.txt",

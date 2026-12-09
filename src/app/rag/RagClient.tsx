@@ -1199,7 +1199,7 @@ export default function RagPage() {
                     id="rag-upload-input"
                     ref={fileInputRef}
                     type="file"
-                    accept=".txt,.pdf"
+                    accept=".txt,text/plain"
                     onChange={(event) => setSelectedFile(event.target.files?.[0] ?? null)}
                     className="sr-only"
                   />
@@ -1225,7 +1225,7 @@ export default function RagPage() {
                           <UploadIcon />
                         </span>
                         <p className="text-[13px] font-normal text-slate-600">Drop a file here or click to browse</p>
-                        <p className="text-[11px] font-normal text-slate-500">Supports .txt and .pdf</p>
+                        <p className="text-[11px] font-normal text-slate-500">Supports .txt files</p>
                       </div>
                     )}
                   </label>
