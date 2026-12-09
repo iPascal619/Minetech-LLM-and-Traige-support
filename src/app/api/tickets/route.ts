@@ -3,12 +3,12 @@ import { randomUUID } from "node:crypto";
 import { query } from "@/lib/db";
 import { MAX_TRIAGE_TEXT_LENGTH, createSanitizedTextSchema } from "@/lib/input";
 import { applyRateLimit, rateLimitResponse } from "@/lib/rate-limit";
-import { cleanText, inferSubjectFromRawText, normalizeCategory, normalizePriority } from "@/lib/normalization";
 import { generateResponse } from "@/lib/ollama";
 import { ensureTicketSchema } from "@/lib/ticket-schema";
 import { parseTriageOutput } from "@/lib/triage-schema";
 import { MINING_TICKET_CATEGORIES } from "@/lib/triage-categories";
-import { serializeTicket, type TicketFields, type TicketRow } from "@/lib/ticket-types";
+import { buildTriageResult } from "@/lib/triage-result";
+import { serializeTicket, type TicketRow } from "@/lib/ticket-types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,13 +23,6 @@ type TicketBody = {
   raw_text?: unknown;
 };
 
-type TriageResult = {
-  category: string;
-  priority: string;
-  extracted_fields: TicketFields;
-  suggested_reply: string;
-};
-
 type TriageResponseMeta = {
   raw?: {
     model?: string;
@@ -38,12 +31,6 @@ type TriageResponseMeta = {
     eval_count?: number;
   };
 };
-
-function truncate(value: string, maxLength: number) {
-  const compact = value.replace(/\s+/g, " ").trim();
-
-  return compact.length <= maxLength ? compact : `${compact.slice(0, maxLength - 3).trimEnd()}...`;
-}
 
 function formatDuration(rawDuration?: number) {
   if (typeof rawDuration !== "number" || !Number.isFinite(rawDuration)) {
@@ -78,40 +65,6 @@ function logTriageAttempt(details: {
       errorMessage: details.errorMessage ?? null,
     }),
   );
-}
-
-function fallbackFields(rawText: string): TicketFields {
-  const requesterMatch = rawText.match(/(?:requester|from|name)\s*[:\-]\s*([^\n,;]+)/i);
-  const emailMatch = rawText.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
-
-  return {
-    subject: truncate(inferSubjectFromRawText(rawText), 120),
-    requester: truncate(requesterMatch?.[1] ?? emailMatch?.[0] ?? "Unknown reporter", 80),
-    issue_summary: truncate(rawText, 240) || "No incident summary provided.",
-  };
-}
-
-function normalizeTriage(rawText: string, parsed: Record<string, unknown> | null): TriageResult {
-  const fallback = fallbackFields(rawText);
-  const candidate = parsed ?? {};
-  const extractedFields =
-    candidate.extracted_fields && typeof candidate.extracted_fields === "object" && !Array.isArray(candidate.extracted_fields)
-      ? (candidate.extracted_fields as Record<string, unknown>)
-      : {};
-
-  return {
-    category: normalizeCategory(candidate.category),
-    priority: normalizePriority(candidate.priority),
-    extracted_fields: {
-      subject: cleanText(extractedFields.subject, fallback.subject),
-      requester: cleanText(extractedFields.requester, fallback.requester),
-      issue_summary: cleanText(extractedFields.issue_summary, fallback.issue_summary),
-    },
-    suggested_reply: cleanText(
-      candidate.suggested_reply,
-      "Thanks for reporting this. We are reviewing the issue, escalating it to the relevant team, and will follow up with the next operational steps shortly.",
-    ),
-  };
 }
 
 async function classifyTicket(rawText: string) {
@@ -160,7 +113,7 @@ async function classifyTicket(rawText: string) {
       });
 
       return {
-        triage: normalizeTriage(rawText, firstAttempt.parsed),
+        triage: buildTriageResult(rawText, firstAttempt.parsed),
         warning: null,
       };
     }
@@ -182,7 +135,7 @@ async function classifyTicket(rawText: string) {
     });
 
     return {
-      triage: retryAttempt.parsed ? normalizeTriage(rawText, retryAttempt.parsed) : normalizeTriage(rawText, null),
+      triage: retryAttempt.parsed ? buildTriageResult(rawText, retryAttempt.parsed) : buildTriageResult(rawText, null),
       warning,
     };
   } catch (error) {
@@ -195,7 +148,7 @@ async function classifyTicket(rawText: string) {
     });
 
     return {
-      triage: normalizeTriage(rawText, null),
+      triage: buildTriageResult(rawText, null),
       warning:
         error instanceof Error
           ? `Ollama unavailable or returned an error: ${error.message}`
