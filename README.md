@@ -70,10 +70,17 @@ src/
     rate-limit.ts              API rate limiting logic
     ticket-schema.ts           Triage schema definitions
     ticket-types.ts            Shared ticket types and helpers
+    triage-categories.ts       The 24 mining incident categories
+    triage-result.ts           Builds the saved ticket from model output, or from keyword rules when the model fails
     triage-schema.ts           Triage response schema
 migrations/
+  20260609_00_create_base_tables.sql
   20260609_add_api_rate_limits.sql
   20260609_add_pgvector.sql
+  20261209_switch_embedding_index_to_hnsw.sql
+scripts/
+  run-ai-benchmarks.mjs        Correctness benchmark against a live app
+  run-load-test.mjs            Concurrency load test against a live app
 ```
 
 ## Features
@@ -87,7 +94,7 @@ migrations/
 
 ### Retrieval-augmented knowledge base
 
-- Upload `.txt` or `.pdf` documents or paste text directly.
+- Upload `.txt` documents or paste text directly. PDF upload is not supported yet and is rejected with a clear error.
 - Documents are stored in PostgreSQL.
 - Embeddings are generated locally with Ollama and stored in pgvector.
 - Questions are answered from indexed documents when possible.
@@ -155,16 +162,13 @@ Then in `psql`:
 ```sql
 CREATE DATABASE minetech;
 \c minetech
+\i migrations/20260609_00_create_base_tables.sql
 \i migrations/20260609_add_api_rate_limits.sql
 \i migrations/20260609_add_pgvector.sql
+\i migrations/20261209_switch_embedding_index_to_hnsw.sql
 ```
 
-If your base schema has not been created yet, make sure the application tables exist before running the app. The project expects these core tables:
-
-- `tickets`
-- `documents`
-- `conversations`
-- `api_rate_limits`
+Run them in this order. Each migration is safe to re-run.
 
 ### 5. Configure environment variables
 
@@ -184,7 +188,7 @@ OLLAMA_EMBEDDING_MODEL=nomic-embed-text
 OLLAMA_KEEP_ALIVE=30m
 ```
 
-Use your own database credentials in `.env.local`. The app reads these values from `src/lib/db.ts` and `src/lib/ollama.ts`.
+Use your own database credentials in `.env.local`. The app reads these values from `src/lib/db.ts` and `src/lib/ollama.ts`, and has no built-in database credentials: without `DATABASE_URL`, database requests fail with a message pointing here.
 
 ### 6. Start the app
 
@@ -202,6 +206,24 @@ Open `http://localhost:3000`.
 - `npm run lint` - Run ESLint.
 - `npm test` - Run the Jest test suite.
 - `npm run benchmark:ai` - Run the local triage and RAG benchmark harness against a live app.
+- `npm run loadtest:ai` - Measure latency and throughput of triage and RAG under concurrent users against a live app.
+
+### Load testing
+
+`npm run loadtest:ai` sends concurrent requests to a running app (default `http://localhost:3000`) at increasing concurrency levels (default 1, 2, 4, 8) and reports, per level:
+
+- how many requests the model actually answered (fallbacks, timeouts and errors are counted separately)
+- p50 / p95 / max latency of answered requests, and time to first token for chat
+- answered requests per minute
+
+It stops escalating once more than half the requests at a level fail, deletes the tickets and documents it creates, and writes a JSON report to `benchmarks/results/` that records the hardware and whether Ollama ran the model on CPU or GPU.
+
+```bash
+npm run loadtest:ai -- --scenario=chat --levels=1,2,4 --requests-per-user=5
+npm run loadtest:ai -- --help
+```
+
+To get past the per-IP rate limits, each request sends a unique `X-Forwarded-For` address from the 198.18.0.0/15 benchmarking range. The results only describe the machine, model and test inputs used in that run.
 
 ## API Routes
 
@@ -242,18 +264,20 @@ Open `http://localhost:3000`.
 
 ## Database Notes
 
-The project uses two database migrations:
+The project uses four database migrations:
 
+- `20260609_00_create_base_tables.sql` creates the `tickets`, `documents` and `conversations` tables.
 - `20260609_add_api_rate_limits.sql` creates the `api_rate_limits` table used by the rate limiter.
 - `20260609_add_pgvector.sql` enables the `vector` extension and adds a `vector(768)` embedding column to `documents`.
+- `20261209_switch_embedding_index_to_hnsw.sql` replaces the original IVFFlat index with an HNSW index. IVFFlat trains its clusters on the rows present when the index is built, so building it on an empty table gives poor recall; HNSW has no training step.
 
-The document index uses an IVFFlat index for cosine similarity search.
+Applying all four to an empty database produces the same schema as the development database.
 
 ## Current State
 
 The repo is currently in a working state with these behaviors implemented:
 
-- The triage route normalizes model output, falls back on incomplete JSON, and stores incidents in PostgreSQL.
+- The triage route normalizes model output, retries once with a repair prompt on invalid JSON, falls back to keyword rules if the model still fails, and stores incidents in PostgreSQL.
 - The RAG route retrieves citations with vector-first search, falls back to keyword search, and hides internal status events from the UI.
 - The chat page supports scrollable transcripts, automatic local chat storage, source inspection, and a new-chat flow.
 - The API routes emit structured JSON logs for request-level observability.
@@ -296,7 +320,7 @@ npm.cmd run build
 - The app is designed to work best when PostgreSQL and Ollama are both available.
 - Chat transcripts can be stored locally in the browser from the RAG page.
 - This repository keeps the AI workflows on-device as much as possible.
-- The decision memo is intentionally kept out of the GitHub push.
+- Architecture decisions, trade-offs and measured performance are documented in [DECISION_MEMO.md](DECISION_MEMO.md).
 
 ## Deployment
 
