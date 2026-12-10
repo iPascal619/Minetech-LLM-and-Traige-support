@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 
-import { query, toPgVectorLiteral } from "@/lib/db";
+import { query } from "@/lib/db";
+import { indexDocumentChunks } from "@/lib/document-chunks";
 import { MAX_DOCUMENT_CONTENT_LENGTH, MAX_DOCUMENT_FILENAME_LENGTH, createSanitizedTextSchema, sanitizeFilename } from "@/lib/input";
 import { applyRateLimit, rateLimitResponse } from "@/lib/rate-limit";
-import { generateEmbedding } from "@/lib/ollama";
 import { isPdf, normalizePdfText } from "@/lib/pdf";
 import { extractText, getDocumentProxy } from "unpdf";
 
@@ -242,34 +242,21 @@ export async function POST(request: Request) {
     );
 
     const savedDocument = saved.rows[0];
-    let embeddingStored = false;
+    let chunksStored = 0;
 
     try {
-      const { embedding } = await generateEmbedding(savedDocument.content, {
-        model: "nomic-embed-text",
-      });
-
-      if (embedding.length !== 768) {
-        throw new Error(`Expected 768 embedding dimensions, received ${embedding.length}.`);
-      }
-
-      await query(
-        `UPDATE documents
-         SET embedding = $1::vector
-         WHERE id = $2`,
-        [toPgVectorLiteral(embedding), savedDocument.id],
-      );
-
-      embeddingStored = true;
+      chunksStored = await indexDocumentChunks(savedDocument.id, savedDocument.content);
     } catch (error) {
-      console.error("Failed to store document embedding:", error);
+      // The document is saved either way; chat will retry indexing it on the next question.
+      console.error("Failed to store document passage embeddings:", error);
     }
 
     return Response.json(
       {
         success: true,
         document: serializeDocument(savedDocument),
-        embeddingStored,
+        embeddingStored: chunksStored > 0,
+        chunksStored,
       },
       { status: 201 },
     );

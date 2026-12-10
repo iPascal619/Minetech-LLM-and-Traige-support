@@ -157,17 +157,20 @@ export function toPgVectorLiteral(values: readonly number[]) {
     .join(",")}]`;
 }
 
-export async function queryDocumentsBySimilarity<Row extends QueryResultRow = QueryResultRow>(
-  queryEmbedding: readonly number[],
-  threshold = 0.75,
-  limit = 5,
-) {
-  return query<Row & { similarity: number }>(
-    `SELECT id, filename, content, created_at, 1 - (embedding <=> $1::vector) AS similarity
-     FROM documents
-     WHERE embedding IS NOT NULL
-       AND 1 - (embedding <=> $1::vector) >= $2
-     ORDER BY embedding <=> $1::vector
+export type SimilarChunkRow = {
+  document_id: string;
+  filename: string;
+  content: string;
+  similarity: number;
+};
+
+export async function queryChunksBySimilarity(queryEmbedding: readonly number[], threshold: number, limit = 5) {
+  return query<SimilarChunkRow>(
+    `SELECT c.document_id, d.filename, c.content, 1 - (c.embedding <=> $1::vector) AS similarity
+     FROM document_chunks c
+     JOIN documents d ON d.id = c.document_id
+     WHERE 1 - (c.embedding <=> $1::vector) >= $2
+     ORDER BY c.embedding <=> $1::vector
      LIMIT $3`,
     [toPgVectorLiteral(queryEmbedding), threshold, limit],
   );
