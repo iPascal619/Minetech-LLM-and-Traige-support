@@ -472,19 +472,6 @@ export default function TriageDashboard() {
       return;
     }
 
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-
-    return () => {
-      document.body.style.overflow = previousOverflow;
-    };
-  }, [modalOpen]);
-
-  useEffect(() => {
-    if (!modalOpen) {
-      return;
-    }
-
     if (modalFocusTimeoutRef.current !== null) {
       window.clearTimeout(modalFocusTimeoutRef.current);
     }
@@ -974,8 +961,12 @@ export default function TriageDashboard() {
   const selectedCount = selectedTickets.length;
   const selectedIncident = selectedIncidentId ? tickets.find((ticket) => ticket.id === selectedIncidentId) ?? null : null;
 
+  // One lock for both overlays. Two separate locks each saved the other's "hidden" value,
+  // so closing them in the wrong order left the page unable to scroll.
+  const overlayOpen = modalOpen || selectedIncident !== null;
+
   useEffect(() => {
-    if (!selectedIncident) {
+    if (!overlayOpen) {
       return;
     }
 
@@ -985,7 +976,7 @@ export default function TriageDashboard() {
     return () => {
       document.body.style.overflow = previousOverflow;
     };
-  }, [selectedIncident]);
+  }, [overlayOpen]);
 
   const overview = tickets.reduce(
     (accumulator, ticket) => {

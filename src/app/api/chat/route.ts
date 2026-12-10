@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { query, queryDocumentsBySimilarity } from "@/lib/db";
 import { MAX_CHAT_QUESTION_LENGTH, createSanitizedTextSchema } from "@/lib/input";
+import { keywordTerms } from "@/lib/keyword-terms";
 import { applyRateLimit, rateLimitResponse } from "@/lib/rate-limit";
 import { generateEmbedding, generateResponseStream } from "@/lib/ollama";
 
@@ -106,25 +107,6 @@ function chunkText(content: string) {
 
 function escapeLikePattern(value: string) {
   return value.replace(/[\\%_]/g, "\\$&");
-}
-
-function keywordTerms(question: string) {
-  const uniqueTerms: string[] = [];
-  const terms = question.toLowerCase().match(/[a-z0-9]+/g) ?? [];
-
-  for (const term of terms) {
-    if (term.length < 2 || uniqueTerms.includes(term)) {
-      continue;
-    }
-
-    uniqueTerms.push(term);
-
-    if (uniqueTerms.length >= 8) {
-      break;
-    }
-  }
-
-  return uniqueTerms;
 }
 
 function citationsFromDocuments(documents: SimilarDocumentRow[]) {
