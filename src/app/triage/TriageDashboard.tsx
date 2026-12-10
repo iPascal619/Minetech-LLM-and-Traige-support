@@ -1257,7 +1257,7 @@ export default function TriageDashboard() {
             </div>
           ) : null}
 
-          <div className="flex min-h-0 flex-col xl:h-[calc(100vh-18rem)]">
+          <div className="flex min-h-0 flex-col">
             <div className="min-w-0 border-slate-200 xl:basis-full">
               <div className="flex flex-col gap-2 border-b-[0.5px] border-slate-200 px-4 py-3 text-[13px] font-normal text-slate-600 sm:flex-row sm:items-center sm:justify-between">
                 <p>
@@ -1366,7 +1366,7 @@ export default function TriageDashboard() {
                     })}
                   </div>
 
-                  <div className="hidden h-full overflow-auto xl:block">
+                  <div className="hidden overflow-x-auto xl:block">
                     <table className="min-w-full table-fixed border-collapse text-left">
                       <colgroup>
                         <col style={{ width: "36px" }} />
