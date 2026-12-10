@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 
-import { query, toPgVectorLiteral } from "@/lib/db";
+import { query } from "@/lib/db";
+import { indexDocumentChunks } from "@/lib/document-chunks";
 import { MAX_DOCUMENT_CONTENT_LENGTH, MAX_DOCUMENT_FILENAME_LENGTH, createSanitizedTextSchema, sanitizeFilename } from "@/lib/input";
 import { applyRateLimit, rateLimitResponse } from "@/lib/rate-limit";
-import { generateEmbedding } from "@/lib/ollama";
+import { isPdf, normalizePdfText } from "@/lib/pdf";
+import { extractText, getDocumentProxy } from "unpdf";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -72,9 +74,35 @@ function detectTextEncoding(bytes: Uint8Array) {
   return null;
 }
 
-function isPdf(bytes: Uint8Array) {
-  // Every PDF starts with the "%PDF-" signature.
-  return bytes.length >= 5 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d;
+class UploadError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+async function extractTextFromPdf(bytes: Uint8Array) {
+  let pages: string[];
+
+  try {
+    const pdf = await getDocumentProxy(bytes);
+    ({ text: pages } = await extractText(pdf, { mergePages: false }));
+  } catch {
+    throw new UploadError("This PDF could not be read. It may be damaged or password protected.", 422);
+  }
+
+  const text = normalizePdfText(pages);
+
+  if (!text) {
+    throw new UploadError(
+      "This PDF has no selectable text, so it is probably a scanned image. Upload a text-based PDF or a .txt file.",
+      422,
+    );
+  }
+
+  return text;
 }
 
 function decodeUploadedText(buffer: ArrayBuffer) {
@@ -104,19 +132,16 @@ async function readPayload(request: Request) {
     const formData = await request.formData();
     const fileEntry = formData.get("document") ?? formData.get("file");
     const filenameEntry = formData.get("filename");
-    const filename = typeof filenameEntry === "string" ? filenameEntry : "site-document.txt";
+    const filename = typeof filenameEntry === "string" ? filenameEntry.trim() : "";
 
     if (fileEntry instanceof File) {
       const buffer = await fileEntry.arrayBuffer();
-
-      // PDFs are binary; decoding them as text would store unreadable bytes in the knowledge base.
-      if (isPdf(new Uint8Array(buffer))) {
-        return { filename: fileEntry.name, content: "", unsupported: true };
-      }
+      const bytes = new Uint8Array(buffer);
 
       return {
         filename: filename || fileEntry.name || "site-document.txt",
-        content: decodeUploadedText(buffer),
+        // PDFs are binary, so their text has to be extracted rather than decoded.
+        content: isPdf(bytes) ? await extractTextFromPdf(bytes) : decodeUploadedText(buffer),
       };
     }
 
@@ -179,13 +204,16 @@ export async function POST(request: Request) {
     return rateLimitResponse(rateLimit);
   }
 
-  const payload = await readPayload(request);
+  let payload: Awaited<ReturnType<typeof readPayload>>;
 
-  if ("unsupported" in payload && payload.unsupported) {
-    return Response.json(
-      { success: false, error: "PDF files are not supported yet. Upload a .txt file or paste the document text." },
-      { status: 415 },
-    );
+  try {
+    payload = await readPayload(request);
+  } catch (error) {
+    if (error instanceof UploadError) {
+      return Response.json({ success: false, error: error.message }, { status: error.status });
+    }
+
+    throw error;
   }
 
   const filename = sanitizeFilename(
@@ -214,34 +242,21 @@ export async function POST(request: Request) {
     );
 
     const savedDocument = saved.rows[0];
-    let embeddingStored = false;
+    let chunksStored = 0;
 
     try {
-      const { embedding } = await generateEmbedding(savedDocument.content, {
-        model: "nomic-embed-text",
-      });
-
-      if (embedding.length !== 768) {
-        throw new Error(`Expected 768 embedding dimensions, received ${embedding.length}.`);
-      }
-
-      await query(
-        `UPDATE documents
-         SET embedding = $1::vector
-         WHERE id = $2`,
-        [toPgVectorLiteral(embedding), savedDocument.id],
-      );
-
-      embeddingStored = true;
+      chunksStored = await indexDocumentChunks(savedDocument.id, savedDocument.content);
     } catch (error) {
-      console.error("Failed to store document embedding:", error);
+      // The document is saved either way; chat will retry indexing it on the next question.
+      console.error("Failed to store document passage embeddings:", error);
     }
 
     return Response.json(
       {
         success: true,
         document: serializeDocument(savedDocument),
-        embeddingStored,
+        embeddingStored: chunksStored > 0,
+        chunksStored,
       },
       { status: 201 },
     );

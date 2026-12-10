@@ -78,6 +78,7 @@ migrations/
   20260609_add_api_rate_limits.sql
   20260609_add_pgvector.sql
   20261209_switch_embedding_index_to_hnsw.sql
+  20261210_add_document_chunks.sql
 scripts/
   run-ai-benchmarks.mjs        Correctness benchmark against a live app
   run-load-test.mjs            Concurrency load test against a live app
@@ -94,9 +95,9 @@ scripts/
 
 ### Retrieval-augmented knowledge base
 
-- Upload `.txt` documents or paste text directly. PDF upload is not supported yet and is rejected with a clear error.
+- Upload `.txt` or `.pdf` documents, or paste text directly. Text is extracted from PDFs on the server with `unpdf`. Scanned PDFs with no text layer are rejected with a clear error, because there is no OCR.
 - Documents are stored in PostgreSQL.
-- Embeddings are generated locally with Ollama and stored in pgvector.
+- Each document is split into passages of up to 420 characters, and each passage is embedded locally with Ollama and stored in pgvector. Questions are matched against passages, not whole documents.
 - Questions are answered from indexed documents when possible.
 - Responses include citations and a source viewer for the cited document.
 - If no relevant context is found, the assistant clearly says so.
@@ -166,6 +167,7 @@ CREATE DATABASE minetech;
 \i migrations/20260609_add_api_rate_limits.sql
 \i migrations/20260609_add_pgvector.sql
 \i migrations/20261209_switch_embedding_index_to_hnsw.sql
+\i migrations/20261210_add_document_chunks.sql
 ```
 
 Run them in this order. Each migration is safe to re-run.
@@ -256,22 +258,23 @@ To get past the per-IP rate limits, each request sends a unique `X-Forwarded-For
 
 1. A user uploads a document or pastes report text.
 2. The content is stored in PostgreSQL.
-3. Ollama generates an embedding with `nomic-embed-text`.
-4. The embedding is saved into pgvector.
+3. The content is split into passages, and Ollama embeds each passage with `nomic-embed-text`.
+4. The passage embeddings are saved into pgvector (`document_chunks`).
 5. A question is submitted to `/api/chat`.
-6. The app searches for relevant content and streams a grounded answer.
+6. The app finds the passages closest to the question (cosine similarity of at least 0.6), falls back to keyword search if none qualify, and streams an answer grounded in those passages.
 7. Citations can be opened to inspect the source document.
 
 ## Database Notes
 
-The project uses four database migrations:
+The project uses five database migrations:
 
 - `20260609_00_create_base_tables.sql` creates the `tickets`, `documents` and `conversations` tables.
 - `20260609_add_api_rate_limits.sql` creates the `api_rate_limits` table used by the rate limiter.
 - `20260609_add_pgvector.sql` enables the `vector` extension and adds a `vector(768)` embedding column to `documents`.
 - `20261209_switch_embedding_index_to_hnsw.sql` replaces the original IVFFlat index with an HNSW index. IVFFlat trains its clusters on the rows present when the index is built, so building it on an empty table gives poor recall; HNSW has no training step.
+- `20261210_add_document_chunks.sql` creates the `document_chunks` table, with one embedding per passage and an HNSW index. Chunks are deleted with their document. Documents uploaded before this migration are indexed automatically the next time a question is asked. The older `documents.embedding` column is no longer used for search.
 
-Applying all four to an empty database produces the same schema as the development database.
+Applying all five to an empty database produces the same schema as the development database.
 
 ## Current State
 
