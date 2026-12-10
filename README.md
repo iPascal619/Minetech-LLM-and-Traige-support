@@ -94,7 +94,7 @@ scripts/
 
 ### Retrieval-augmented knowledge base
 
-- Upload `.txt` documents or paste text directly. PDF upload is not supported yet and is rejected with a clear error.
+- Upload `.txt` or `.pdf` documents, or paste text directly. Text is extracted from PDFs on the server with `unpdf`. Scanned PDFs with no text layer are rejected with a clear error, because there is no OCR.
 - Documents are stored in PostgreSQL.
 - Embeddings are generated locally with Ollama and stored in pgvector.
 - Questions are answered from indexed documents when possible.
